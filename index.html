@@ -148,6 +148,15 @@ nav button.on{color:var(--acc)}
 #dlg.open{display:flex}
 .dbox{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;width:100%;max-width:380px}
 .dbox p{margin:0 0 12px;line-height:1.45}
+ .bin{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;margin-bottom:6px;flex-wrap:wrap}
+.bin.nm{border-color:rgba(242,184,75,.6)}
+.bin.solo{border-style:dashed}
+.bnum{width:24px;text-align:center;font-weight:900;color:var(--acc);flex:0 0 auto}
+.bs{flex:1;min-width:0;text-align:left;padding:8px 10px;border-radius:9px;background:var(--card2);border-left:4px solid var(--line);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bs small{color:var(--mut);font-size:11px}
+.bs.sF{border-left-color:#e58fb0}.bs.sM{border-left-color:#6fa3f0}
+.bs.sel{outline:2px solid var(--acc);background:rgba(242,184,75,.18)}
+.nmt{background:rgba(242,184,75,.15);color:var(--acc)}
 .net{position:fixed;top:calc(env(safe-area-inset-top) + 6px);left:50%;transform:translateX(-50%);z-index:40;background:var(--ko);color:#fff;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;display:none}
 .net.show{display:block}
 </style>
@@ -273,6 +282,7 @@ const S = {
   tab: "noter", classe: LS.get("cac_classe", "6A"), sortieId: null,
   checkpoint: "aller", onlyLeft: false, bilanScope: "sortie", bilanSort: "nom", expanded: null,
   settings: clone(DEFAULT_SETTINGS), classes: {}, events: [], appel: {}, profs: [],
+  binomes: {}, editBin: false, selBin: null, genDone: {},
   sheetEleve: null, ready: { config: false, classes: false }, pending: false,
   impC: "", impT: ""
 };
@@ -374,6 +384,7 @@ async function start() {
   S.store.watch("events", docs => { S.events = docs; render(); renderSheet(); });
   S.store.watch("appel", docs => { const m = {}; docs.forEach(d => m[d.id] = d); S.appel = m; render(); });
   S.store.watch("profs", docs => { S.profs = docs; if (S.tab === "reglages") render(); });
+  S.store.watch("binomes", docs => { const m = {}; docs.forEach(d => m[d.id] = d); S.binomes = m; render(); renderSheet(); });
 }
 function presence() { if (S.store && S.sortieId) S.store.set("profs", S.me.uid, { prenom: S.me.prenom, ts: Date.now(), sortieId: S.sortieId }); }
 
@@ -381,7 +392,7 @@ function seedDemo() {
   if (LS.get("cac_demo_classes", null)) return;
   const FN = ["Lina", "Hugo", "Inès", "Nathan", "Jade", "Adam", "Chloé", "Rayan", "Léa", "Louis", "Manon", "Yanis", "Sarah", "Tom", "Camille", "Ethan", "Zoé", "Noah", "Alice", "Sacha", "Lou", "Gabriel", "Nina", "Arthur", "Maya", "Paul", "Rose", "Jules"];
   const LN = ["ARNAUD", "BERNARD", "CARON", "DUBOIS", "ETIENNE", "FABRE", "GARNIER", "HENRY", "IMBERT", "JOLY", "KLEIN", "LEROY", "MOREAU", "NOEL", "OLIVIER", "PERRIN", "QUENTIN", "ROUX", "SIMON", "TESSIER", "URBAIN", "VIDAL", "WEBER", "XAVIER", "YVON", "ZIMMER", "BLANC", "COLIN"];
-  const mk = (cl, f) => LN.map((n, i) => ({ nom: n, prenom: FN[f(i)] })).sort((a, b) => a.nom.localeCompare(b.nom)).map(e => ({ id: cl + "_" + slug(e.nom + "-" + e.prenom), ...e }));
+  const mk = (cl, f) => LN.map((n, i) => ({ nom: n, prenom: FN[f(i)], sexe: f(i) % 2 ? "M" : "F" })).sort((a, b) => a.nom.localeCompare(b.nom)).map(e => ({ id: cl + "_" + slug(e.nom + "-" + e.prenom), ...e }));
   S.store.set("classes", "6A", { eleves: mk("6A", i => i) });
   S.store.set("classes", "6B", { eleves: mk("6B", i => (i * 5 + 3) % 28) });
 }
@@ -391,14 +402,14 @@ function render() {
   if (!S.store || !S.ready.config) return;
   const a = document.activeElement;
   if (S.tab === "reglages" && a && a.matches("input,textarea") && $("#app").contains(a)) { S.pending = true; return; }
-  const v = { noter: vNoter, appel: vAppel, bilan: vBilan, reglages: vReglages }[S.tab]();
+  const v = { noter: vNoter, appel: vAppel, placement: vPlacement, bilan: vBilan, reglages: vReglages }[S.tab]();
   $("#app").innerHTML = header() + `<main>${v}</main>` + navbar();
 }
 addEventListener("focusout", () => setTimeout(() => { if (S.pending) { S.pending = false; render(); } }, 400));
 
 function header() {
   const ss = S.settings.sorties;
-  const showSeg = ["noter", "appel", "bilan"].includes(S.tab) && classList().length > 1;
+  const showSeg = ["noter", "appel", "placement", "bilan"].includes(S.tab) && classList().length > 1;
   return `<header>
     <div class="top"><div class="brand">🎬 Échappées<small>6e</small></div>
       <button class="who" data-a="tab" data-v="reglages">${DEMO ? '<span class="demo">DÉMO</span>' : ""}${esc(S.me.prenom)}${isRef() ? " ⭐" : ""}</button></div>
@@ -407,7 +418,7 @@ function header() {
   </header>`;
 }
 function navbar() {
-  const t = [["noter", "⚖️", "Noter"], ["appel", "✅", "Appel"], ["bilan", "📊", "Bilan"], ["reglages", "⚙️", "Réglages"]];
+  const t = [["noter", "⚖️", "Noter"], ["appel", "✅", "Appel"], ["placement", "🎟️", "Placement"], ["bilan", "📊", "Bilan"], ["reglages", "⚙️", "Réglages"]];
   return `<nav>${t.map(([k, i, l]) => `<button class="${S.tab === k ? "on" : ""}" data-a="tab" data-v="${k}"><span class="i">${i}</span>${l}</button>`).join("")}</nav>`;
 }
 function noClass() {
@@ -444,7 +455,7 @@ function renderSheet() {
   const btn = a => `<button class="ab ${a.type === "+" ? "p" : "m"}" data-a="act" data-v="${a.id}"><span>${esc(a.label)}</span><span class="pt">${a.type === "+" ? "+" : "−"}${a.pts}</span></button>`;
   const sc = $(".spn")?.scrollTop || 0;
   $("#sheet").innerHTML = `<div class="sbg" data-a="closeSheet"></div><div class="spn">
-    <div class="shh"><div><div class="nm">${esc(e.prenom)} <span>${esc(e.nom)}</span></div><div class="mut">${esc(e.classe)} · ${esc(sortie().titre)}</div></div>
+    <div class="shh"><div><div class="nm">${esc(e.prenom)} <span>${esc(e.nom)}</span></div><div class="mut">${esc(e.classe)} · ${esc(sortie().titre)}${(() => { const b = partnerOf(e.id); return b === undefined ? "" : b ? ` · 🎟️ à côté de ${esc(b.prenom)}` : " · 🎟️ seul (près d'un adulte)"; })()}</div></div>
       <span class="sc big ${cls(t)}">${nb ? sgn(t) : "0"}</span><span class="n20"><b class="${c20(n)}">${f20(n)}</b>${n == null ? "" : "/20"}</span><button class="x" data-a="closeSheet" aria-label="Fermer">✕</button></div>
     <div class="acts">
       <div class="acol"><div class="ch tp">Bonus</div>${acts.filter(a => a.type === "+").map(btn).join("")}</div>
@@ -505,6 +516,86 @@ function setAppel(v) {
   if (cur?.statut === st) S.store.del("appel", id);
   else S.store.set("appel", id, { sortieId: S.sortieId, checkpoint: S.checkpoint, eleveId: eid, classe: e.classe, statut: st, prof: S.me.prenom, ts: Date.now() });
   try { navigator.vibrate && navigator.vibrate(15); } catch (x) {}
+}
+
+/* ---- Placement (binômes fille-garçon) ---- */
+const binKey = (sid, cl) => `${sid}_${cl}`;
+const pairKey = (a, b) => [a, b].sort().join("|");
+function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+/* liste à plat : [a1,b1,a2,b2,…, seuls…] ; nb = nombre de binômes */
+function binFlat(sid, cl) {
+  const d = S.binomes[binKey(sid, cl)]; if (!d) return null;
+  const ids = new Set(eleves(cl).map(e => e.id));
+  let flat = [], nb = 0, orphan = [];
+  (d.pairs || []).forEach(p => { if (ids.has(p.a) && ids.has(p.b)) { flat.push(p.a, p.b); nb++; } else orphan.push(...[p.a, p.b].filter(x => ids.has(x))); });
+  const solo = [...new Set([...(d.solo || []), ...orphan].filter(x => ids.has(x) && !flat.includes(x)))];
+  eleves(cl).forEach(e => { if (!flat.includes(e.id) && !solo.includes(e.id)) solo.push(e.id); }); // nouveaux élèves
+  return { flat: flat.concat(solo), nb, doc: d };
+}
+function saveFlat(sid, cl, flat, nb) {
+  const pairs = []; for (let i = 0; i < nb; i++) pairs.push({ a: flat[2 * i], b: flat[2 * i + 1] });
+  S.store.set("binomes", binKey(sid, cl), { sortieId: sid, classe: cl, pairs, solo: flat.slice(2 * nb), prof: S.me.prenom, ts: Date.now() });
+}
+function tirage(sid, cl) {
+  const el = eleves(cl), F = el.filter(e => e.sexe === "F"), M = el.filter(e => e.sexe === "M"), U = el.filter(e => !e.sexe);
+  const used = new Set();
+  Object.values(S.binomes).forEach(d => { if (d.classe === cl && d.sortieId !== sid) (d.pairs || []).forEach(p => used.add(pairKey(p.a, p.b))); });
+  let best = null, bestScore = 1e9;
+  for (let t = 0; t < 400 && bestScore > 0; t++) {
+    const f = shuffle(F), m = shuffle(M), flat = [];
+    const n = Math.min(f.length, m.length);
+    for (let i = 0; i < n; i++) flat.push(...(Math.random() < .5 ? [f[i].id, m[i].id] : [m[i].id, f[i].id]));
+    const rest = shuffle([...f.slice(n), ...m.slice(n), ...U]).map(e => e.id);
+    const nb = n + Math.floor(rest.length / 2);
+    flat.push(...rest);
+    let score = 0; for (let i = 0; i < nb; i++) if (used.has(pairKey(flat[2 * i], flat[2 * i + 1]))) score++;
+    if (score < bestScore) { bestScore = score; best = { flat, nb }; }
+  }
+  saveFlat(sid, cl, best.flat, best.nb);
+}
+function partnerOf(eid) {
+  const e = eleveById(eid); if (!e) return undefined;
+  const b = binFlat(S.sortieId, e.classe); if (!b) return undefined;
+  const i = b.flat.indexOf(eid); if (i < 0) return undefined;
+  return i < 2 * b.nb ? eleveById(b.flat[i ^ 1]) : null;
+}
+function vPlacement() {
+  const el = eleves(S.classe); if (!el.length) return noClass();
+  const hasSexe = el.some(e => e.sexe);
+  // binômes faits à l'avance : créés automatiquement à la première ouverture par un référent
+  classList().forEach(cl => {
+    const k = binKey(S.sortieId, cl);
+    if (isRef() && !S.binomes[k] && !S.genDone[k] && eleves(cl).some(e => e.sexe)) { S.genDone[k] = 1; tirage(S.sortieId, cl); }
+  });
+  const b = binFlat(S.sortieId, S.classe);
+  const warnSexe = hasSexe ? "" : `<p class="warn">Le sexe des élèves n'est pas renseigné. ${isRef() ? "Réimportez les listes (Réglages) avec la colonne Sexe" : "Le référent doit réimporter les listes avec la colonne Sexe"} pour former des binômes fille-garçon.</p>`;
+  if (!b) return warnSexe + `<div class="empty"><div style="font-size:34px">🎟️</div><p>Pas encore de binômes pour ${esc(sortie().titre)}.</p>${isRef() ? `<button class="btn acc" data-a="binTirage">🎲 Former les binômes</button>` : `<p class="mut">Un référent doit les former.</p>`}</div>`;
+  const { flat, nb, doc } = b;
+  const absent = id => appelRec(S.sortieId, "aller", id)?.statut === "absent";
+  const chip = (id, i) => {
+    const e = eleveById(id); if (!e) return "";
+    const sel = S.editBin && S.selBin === i;
+    return `<button class="bs ${e.sexe === "F" ? "sF" : e.sexe === "M" ? "sM" : ""} ${sel ? "sel" : ""}" ${S.editBin ? `data-a="binSel" data-v="${i}"` : `data-a="eleve" data-v="${e.id}"`}>
+      <b>${esc(e.prenom)}</b> <small>${esc(e.nom)}</small>${absent(id) ? '<span class="tag">ABS</span>' : ""}</button>`;
+  };
+  let cards = "";
+  for (let i = 0; i < nb; i++) {
+    const a = eleveById(flat[2 * i]), c = eleveById(flat[2 * i + 1]);
+    const mixte = a && c && a.sexe && c.sexe && a.sexe !== c.sexe;
+    cards += `<div class="bin ${mixte || !hasSexe ? "" : "nm"}"><span class="bnum">${i + 1}</span>${chip(flat[2 * i], 2 * i)}${chip(flat[2 * i + 1], 2 * i + 1)}${mixte || !hasSexe ? "" : '<span class="tag nmt">non mixte</span>'}</div>`;
+  }
+  const solos = flat.slice(2 * nb);
+  solos.forEach((id, j) => { cards += `<div class="bin solo"><span class="bnum">★</span>${chip(id, 2 * nb + j)}<span class="mut" style="font-size:12px;flex:1">seul · à côté d'un adulte</span></div>`; });
+  const nMixte = [...Array(nb).keys()].filter(i => { const a = eleveById(flat[2 * i]), c = eleveById(flat[2 * i + 1]); return a && c && a.sexe && c.sexe && a.sexe !== c.sexe; }).length;
+  return `${warnSexe}
+  <div class="hint" style="margin-bottom:6px"><span><b>${nb}</b> binômes${hasSexe ? ` · ${nMixte} fille-garçon` : ""}${solos.length ? ` · ${solos.length} seul${solos.length > 1 ? "s" : ""}` : ""}</span><span>${esc(sortie().titre)}</span></div>
+  <div class="btns" style="margin:0 0 10px">
+    <button class="btn ${S.editBin ? "acc" : ""}" data-a="binEdit">${S.editBin ? "✓ Terminer" : "✏️ Modifier"}</button>
+    ${isRef() ? `<button class="btn" data-a="binTirage">🎲 Nouveau tirage au sort</button>` : ""}
+  </div>
+  ${S.editBin ? `<p class="daywarn">Touchez un élève, puis un autre : ils échangent leur place. Les changements sont partagés tout de suite.</p>` : `<p class="mut" style="margin:0 2px 10px">Ordre d'entrée dans la rangée : binôme 1, puis 2… Fille et garçon côte à côte. <span style="color:#e58fb0">●</span> fille <span style="color:#6fa3f0">●</span> garçon</p>`}
+  ${cards}
+  <p class="mut" style="margin-top:12px">Dernière modification : ${esc(doc.prof || "")} ${doc.ts ? "· " + fmtD(new Date(doc.ts).toISOString().slice(0, 10)) + " " + hm(doc.ts) : ""}. Le tirage évite de reformer les binômes des autres sorties.</p>`;
 }
 
 /* ---- Bilan ---- */
@@ -610,11 +701,11 @@ function vReglages() {
     ${st.sorties.map((s, i) => `<div class="frow"><span>${i + 1}</span><input data-c="sTitre" data-v="${i}" value="${esc(s.titre)}" ${dis}><input type="date" data-c="sDate" data-v="${i}" value="${esc(s.date)}" ${dis}></div>`).join("")}
   </section>
   <section class="card"><h3>Listes de classe</h3>
-    ${classList().length ? classList().map(c => `<div class="frow" style="justify-content:space-between"><span style="width:auto;color:var(--tx)">${esc(c)}</span><span class="mut" style="flex:1;font-weight:400">${eleves(c).length} élèves</span>${r ? `<button class="btn sm danger" style="margin:0" data-a="clsDel" data-v="${esc(c)}">Supprimer</button>` : ""}</div>`).join("") : `<p class="mut">Aucune classe importée.</p>`}
+    ${classList().length ? classList().map(c => `<div class="frow" style="justify-content:space-between"><span style="width:auto;color:var(--tx)">${esc(c)}</span><span class="mut" style="flex:1;font-weight:400">${eleves(c).length} élèves · ${(() => { const f = eleves(c).filter(e => e.sexe === "F").length, g = eleves(c).filter(e => e.sexe === "M").length; return f + g ? `${f} F · ${g} G` : "<span class='tm'>sexe non renseigné</span>"; })()}</span>${r ? `<button class="btn sm danger" style="margin:0" data-a="clsDel" data-v="${esc(c)}">Supprimer</button>` : ""}</div>`).join("") : `<p class="mut">Aucune classe importée.</p>`}
     ${r ? `<h4>Importer / remplacer une liste</h4>
-      <p class="mut" style="margin-top:0">Copiez les colonnes <b>Nom</b> et <b>Prénom</b> depuis Excel et collez-les ci-dessous (une ligne par élève), ou choisissez le fichier CSV exporté.</p>
+      <p class="mut" style="margin-top:0">Copiez les colonnes <b>Nom</b>, <b>Prénom</b> et <b>Sexe</b> depuis Excel et collez-les ci-dessous (une ligne par élève), ou choisissez le fichier CSV exporté.</p>
       <div class="frow"><input id="impC" data-in="impC" placeholder="Classe (ex. 6A)" value="${esc(S.impC)}" style="flex:0 0 120px"><input type="file" id="impF" accept=".csv,.txt,text/csv,text/plain" style="flex:1;font-size:12px"></div>
-      <textarea id="impT" data-in="impT" rows="5" placeholder="ALIOUAT&#9;Léhana&#10;AUDIC&#9;Valentine&#10;…">${esc(S.impT)}</textarea>
+      <textarea id="impT" data-in="impT" rows="5" placeholder="ALIOUAT&#9;Léhana&#9;F&#10;CLEVY&#9;Gustave&#9;M&#10;…">${esc(S.impT)}</textarea>
       <div class="btns"><button class="btn acc" data-a="import">Importer la liste</button></div>` : ""}
   </section>
   <section class="card"><h3>Enseignants référents</h3>
@@ -627,21 +718,22 @@ function vReglages() {
 }
 function saveSettings() { S.store.set("config", "settings", { referent: S.settings.referent, note20: S.settings.note20, sorties: S.settings.sorties, actions: S.settings.actions }); }
 
+function normSexe(v) { const t = norm(v); if (!t) return ""; if (/^(f|fille|feminin|femme)/.test(t)) return "F"; if (/^(m|g|garcon|masculin|homme)/.test(t)) return "M"; return ""; }
 function parseList(txt) {
   const out = [];
   txt.split(/\r?\n/).forEach((line, i) => {
     line = line.trim(); if (!line) return;
     let cells = line.split(/\t|;|,/).map(c => c.replace(/^"|"$/g, "").trim()).filter(Boolean);
     if (i === 0 && cells.length && norm(cells[0]) === "nom") return;
-    let nom, prenom;
-    if (cells.length >= 2) { [nom, prenom] = cells; }
+    let nom, prenom, sx = "";
+    if (cells.length >= 2) { [nom, prenom] = cells; sx = normSexe(cells[2]); }
     else {
       const t = line.split(/\s+/); const k = t.findIndex(w => w !== w.toUpperCase());
       if (k <= 0) return; nom = t.slice(0, k).join(" "); prenom = t.slice(k).join(" ");
     }
     if (!nom || !prenom) return;
     nom = nom.toUpperCase();
-    out.push({ nom, prenom });
+    out.push(sx ? { nom, prenom, sexe: sx } : { nom, prenom });
   });
   return out;
 }
@@ -699,6 +791,21 @@ const H = {
   eleve: v => openSheet(v),
   act: v => record(v),
   comment: () => addComment(),
+  binEdit: () => { S.editBin = !S.editBin; S.selBin = null; render(); },
+  binTirage: async () => {
+    if (!isRef()) return;
+    const exists = !!S.binomes[binKey(S.sortieId, S.classe)];
+    if (exists && !(await ask(`Refaire au hasard les binômes de ${S.classe} pour « ${sortie().titre} » ?\nLes binômes actuels seront remplacés pour tout le monde.`))) return;
+    tirage(S.sortieId, S.classe); S.editBin = false; toast(`🎲 Nouveaux binômes ${S.classe}`);
+  },
+  binSel: v => {
+    const i = +v; if (S.selBin === null) { S.selBin = i; return render(); }
+    if (S.selBin === i) { S.selBin = null; return render(); }
+    const b = binFlat(S.sortieId, S.classe); const f = [...b.flat];
+    [f[S.selBin], f[i]] = [f[i], f[S.selBin]];
+    S.selBin = null; saveFlat(S.sortieId, S.classe, f, b.nb);
+    try { navigator.vibrate && navigator.vibrate(20); } catch (x) {}
+  },
   n20: v => { if (!isRef()) return; const [k, d] = v.split("|"); const n = S.settings.note20 = { ...DEFAULT_SETTINGS.note20, ...S.settings.note20 };
     if (k === "base") n.base = Math.min(20, Math.max(0, n.base + +d));
     else { const steps = [0.25, 0.5, 1, 1.5, 2, 3]; const i = Math.max(0, steps.indexOf(n.coef)); n.coef = steps[Math.min(steps.length - 1, Math.max(0, i + +d))]; }
