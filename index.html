@@ -612,12 +612,13 @@ function vPlacement() {
   const solos = flat.slice(2 * nb);
   solos.forEach((id, j) => { cards += `<div class="bin solo ${absent(id) ? "abs" : ""}"><span class="bnum">${absent(id) ? "✗" : "★"}</span>${chip(id, 2 * nb + j)}<span class="mut" style="font-size:12px;flex:1">${absent(id) ? "absent" : "seul · à côté d'un adulte"}</span></div>`; });
   const nAbs = flat.filter(absent).length, soloPresents = solos.filter(x => !absent(x)).length;
-  const aReorg = [...Array(nb).keys()].some(i => absent(flat[2 * i]) || absent(flat[2 * i + 1]));
+  const soloSx = solos.filter(x => !absent(x)).map(x => eleveById(x)?.sexe);
+  const aReorg = [...Array(nb).keys()].some(i => absent(flat[2 * i]) || absent(flat[2 * i + 1])) || (soloSx.includes("F") && soloSx.includes("M"));
   const nMixte = [...Array(nb).keys()].filter(i => { const a = eleveById(flat[2 * i]), c = eleveById(flat[2 * i + 1]); return a && c && a.sexe && c.sexe && a.sexe !== c.sexe; }).length;
   return `${warnSexe}
   <div class="hint" style="margin-bottom:6px"><span><b>${nb}</b> binômes${hasSexe ? ` · ${nMixte} fille-garçon` : ""}${soloPresents ? ` · ${soloPresents} seul${soloPresents > 1 ? "s" : ""}` : ""}${nAbs ? ` · <span class="tm">${nAbs} absent${nAbs > 1 ? "s" : ""}</span>` : ""}</span><span>${esc(sortie().titre)}</span></div>
   <div class="btns" style="margin:0 0 10px">
-    ${aReorg ? `<button class="btn acc" data-a="binReorg">🔄 Réorganiser avec les absents</button>` : ""}
+    ${aReorg ? `<button class="btn acc" data-a="binReorg">🔄 ${nAbs ? "Réorganiser avec les absents" : "Regrouper les élèves seuls"}</button>` : ""}
     <button class="btn ${S.editBin ? "acc" : ""}" data-a="binEdit">${S.editBin ? "✓ Terminer" : "✏️ Modifier"}</button>
     ${isRef() ? `<button class="btn" data-a="binTirage">🎲 Nouveau tirage au sort</button>` : ""}
   </div>
