@@ -151,6 +151,7 @@ nav button.on{color:var(--acc)}
  .bin{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;margin-bottom:6px;flex-wrap:wrap}
 .bin.nm{border-color:rgba(242,184,75,.6)}
 .bin.solo{border-style:dashed}
+.bin.abs{opacity:.45}
 .bnum{width:24px;text-align:center;font-weight:900;color:var(--acc);flex:0 0 auto}
 .bs{flex:1;min-width:0;text-align:left;padding:8px 10px;border-radius:9px;background:var(--card2);border-left:4px solid var(--line);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .bs small{color:var(--mut);font-size:11px}
@@ -553,6 +554,30 @@ function tirage(sid, cl) {
   }
   saveFlat(sid, cl, best.flat, best.nb);
 }
+/* absent à cette sortie = pointé absent à l'aller ou dans la salle */
+const isAbsentSortie = (sid, id) => ["aller", "cinema"].some(k => appelRec(sid, k, id)?.statut === "absent");
+/* garde les binômes complets, regroupe fille-garçon les élèves restés seuls, met les absents à la fin */
+function reorganiser(sid, cl) {
+  const b = binFlat(sid, cl); if (!b) return null;
+  const { flat, nb } = b, abs = id => isAbsentSortie(sid, id);
+  const kept = [], orphans = [], absents = [];
+  for (let i = 0; i < nb; i++) {
+    const x = flat[2 * i], y = flat[2 * i + 1];
+    if (!abs(x) && !abs(y)) kept.push(x, y);
+    else [x, y].forEach(id => (abs(id) ? absents : orphans).push(id));
+  }
+  flat.slice(2 * nb).forEach(id => (abs(id) ? absents : orphans).push(id));
+  const sx = id => eleveById(id)?.sexe || "";
+  const F = orphans.filter(id => sx(id) === "F"), M = orphans.filter(id => sx(id) === "M"), U = orphans.filter(id => !sx(id));
+  const made = [], n = Math.min(F.length, M.length);
+  for (let i = 0; i < n; i++) made.push(F[i], M[i]);
+  const rest = [...F.slice(n), ...M.slice(n)];
+  for (let i = 0; i + 1 < U.length; i += 2) made.push(U[i], U[i + 1]);
+  if (U.length % 2) rest.push(U[U.length - 1]);
+  const newFlat = [...kept, ...made, ...rest, ...absents];
+  saveFlat(sid, cl, newFlat, (kept.length + made.length) / 2);
+  return { avant: { flat, nb }, nouveaux: made.length / 2, seuls: rest.length, absents: absents.length };
+}
 function partnerOf(eid) {
   const e = eleveById(eid); if (!e) return undefined;
   const b = binFlat(S.sortieId, e.classe); if (!b) return undefined;
@@ -571,12 +596,12 @@ function vPlacement() {
   const warnSexe = hasSexe ? "" : `<p class="warn">Le sexe des élèves n'est pas renseigné. ${isRef() ? "Réimportez les listes (Réglages) avec la colonne Sexe" : "Le référent doit réimporter les listes avec la colonne Sexe"} pour former des binômes fille-garçon.</p>`;
   if (!b) return warnSexe + `<div class="empty"><div style="font-size:34px">🎟️</div><p>Pas encore de binômes pour ${esc(sortie().titre)}.</p>${isRef() ? `<button class="btn acc" data-a="binTirage">🎲 Former les binômes</button>` : `<p class="mut">Un référent doit les former.</p>`}</div>`;
   const { flat, nb, doc } = b;
-  const absent = id => appelRec(S.sortieId, "aller", id)?.statut === "absent";
+  const absent = id => isAbsentSortie(S.sortieId, id);
   const chip = (id, i) => {
     const e = eleveById(id); if (!e) return "";
     const sel = S.editBin && S.selBin === i;
     return `<button class="bs ${e.sexe === "F" ? "sF" : e.sexe === "M" ? "sM" : ""} ${sel ? "sel" : ""}" ${S.editBin ? `data-a="binSel" data-v="${i}"` : `data-a="eleve" data-v="${e.id}"`}>
-      <b>${esc(e.prenom)}</b> <small>${esc(e.nom)}</small>${absent(id) ? '<span class="tag">ABS</span>' : ""}</button>`;
+      <b>${esc(e.prenom)}</b>${absent(id) ? '<span class="tag">ABS</span>' : ""} <small>${esc(e.nom)}</small></button>`;
   };
   let cards = "";
   for (let i = 0; i < nb; i++) {
@@ -585,11 +610,14 @@ function vPlacement() {
     cards += `<div class="bin ${mixte || !hasSexe ? "" : "nm"}"><span class="bnum">${i + 1}</span>${chip(flat[2 * i], 2 * i)}${chip(flat[2 * i + 1], 2 * i + 1)}${mixte || !hasSexe ? "" : '<span class="tag nmt">non mixte</span>'}</div>`;
   }
   const solos = flat.slice(2 * nb);
-  solos.forEach((id, j) => { cards += `<div class="bin solo"><span class="bnum">★</span>${chip(id, 2 * nb + j)}<span class="mut" style="font-size:12px;flex:1">seul · à côté d'un adulte</span></div>`; });
+  solos.forEach((id, j) => { cards += `<div class="bin solo ${absent(id) ? "abs" : ""}"><span class="bnum">${absent(id) ? "✗" : "★"}</span>${chip(id, 2 * nb + j)}<span class="mut" style="font-size:12px;flex:1">${absent(id) ? "absent" : "seul · à côté d'un adulte"}</span></div>`; });
+  const nAbs = flat.filter(absent).length, soloPresents = solos.filter(x => !absent(x)).length;
+  const aReorg = [...Array(nb).keys()].some(i => absent(flat[2 * i]) || absent(flat[2 * i + 1]));
   const nMixte = [...Array(nb).keys()].filter(i => { const a = eleveById(flat[2 * i]), c = eleveById(flat[2 * i + 1]); return a && c && a.sexe && c.sexe && a.sexe !== c.sexe; }).length;
   return `${warnSexe}
-  <div class="hint" style="margin-bottom:6px"><span><b>${nb}</b> binômes${hasSexe ? ` · ${nMixte} fille-garçon` : ""}${solos.length ? ` · ${solos.length} seul${solos.length > 1 ? "s" : ""}` : ""}</span><span>${esc(sortie().titre)}</span></div>
+  <div class="hint" style="margin-bottom:6px"><span><b>${nb}</b> binômes${hasSexe ? ` · ${nMixte} fille-garçon` : ""}${soloPresents ? ` · ${soloPresents} seul${soloPresents > 1 ? "s" : ""}` : ""}${nAbs ? ` · <span class="tm">${nAbs} absent${nAbs > 1 ? "s" : ""}</span>` : ""}</span><span>${esc(sortie().titre)}</span></div>
   <div class="btns" style="margin:0 0 10px">
+    ${aReorg ? `<button class="btn acc" data-a="binReorg">🔄 Réorganiser avec les absents</button>` : ""}
     <button class="btn ${S.editBin ? "acc" : ""}" data-a="binEdit">${S.editBin ? "✓ Terminer" : "✏️ Modifier"}</button>
     ${isRef() ? `<button class="btn" data-a="binTirage">🎲 Nouveau tirage au sort</button>` : ""}
   </div>
@@ -791,6 +819,12 @@ const H = {
   eleve: v => openSheet(v),
   act: v => record(v),
   comment: () => addComment(),
+  binReorg: () => {
+    const sid = S.sortieId, cl = S.classe;
+    const r = reorganiser(sid, cl); if (!r) return;
+    S.editBin = false; S.selBin = null;
+    toast(`🔄 ${r.nouveaux} nouveau${r.nouveaux > 1 ? "x" : ""} binôme${r.nouveaux > 1 ? "s" : ""}${r.seuls ? ` · ${r.seuls} près d'un adulte` : ""}`, "Annuler", () => saveFlat(sid, cl, r.avant.flat, r.avant.nb));
+  },
   binEdit: () => { S.editBin = !S.editBin; S.selBin = null; render(); },
   binTirage: async () => {
     if (!isRef()) return;
